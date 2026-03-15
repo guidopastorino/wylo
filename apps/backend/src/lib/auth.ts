@@ -34,6 +34,16 @@ export const auth = betterAuth({
   emailAndPassword: {
     enabled: true,
   },
+  user: {
+    deleteUser: {
+      enabled: true,
+    },
+  },
+  account: {
+    accountLinking: {
+      allowDifferentEmails: true,
+    },
+  },
   socialProviders: {
     vercel: {
       clientId: getEnvOptional("VERCEL_CLIENT_ID"),

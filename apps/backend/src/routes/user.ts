@@ -22,11 +22,17 @@ export async function handleGetAccounts(req: Request, res: Response) {
   }
   try {
     const rows = await db
-      .select({ providerId: account.providerId })
+      .select({
+        providerId: account.providerId,
+        accountId: account.accountId,
+      })
       .from(account)
       .where(eq(account.userId, session.user.id));
     res.json({
-      accounts: rows.map((r) => ({ providerId: r.providerId })),
+      accounts: rows.map((r) => ({
+        providerId: r.providerId,
+        accountId: r.accountId,
+      })),
     });
   } catch (err) {
     console.error("Get accounts error:", err);

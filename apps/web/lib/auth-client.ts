@@ -14,4 +14,12 @@ export const authClient = createAuthClient({
   },
 });
 
-export const { signIn, signUp, useSession, signOut, linkSocial } = authClient;
+export const {
+  signIn,
+  signUp,
+  useSession,
+  signOut,
+  linkSocial,
+  unlinkAccount,
+  deleteUser,
+} = authClient;

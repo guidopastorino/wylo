@@ -1,30 +1,88 @@
 "use client";
 
-import { Check, FolderGit2, Loader2, Mail, User } from "lucide-react";
+import {
+  AlertTriangle,
+  FolderGit2,
+  Github,
+  Link2,
+  Loader2,
+  Mail,
+  Trash2,
+  Unlink,
+  User,
+} from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { authClient, useSession } from "@/lib/auth-client";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  authClient,
+  deleteUser,
+  unlinkAccount,
+  useSession,
+} from "@/lib/auth-client";
+import { cn } from "@/lib/utils";
 
-const PROVIDER_LABELS: Record<string, string> = {
-  github: "GitHub",
-  slack: "Slack",
-  vercel: "Vercel",
-};
+const PROVIDERS = [
+  { id: "github", label: "GitHub", icon: Github },
+  { id: "slack", label: "Slack", icon: SlackIcon },
+  { id: "vercel", label: "Vercel", icon: VercelIcon },
+] as const;
+
+function SlackIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      className={cn("size-5", className)}
+      viewBox="0 0 24 24"
+      fill="currentColor"
+      aria-hidden
+    >
+      <title>Slack</title>
+      <path d="M5.042 15.165a2.528 2.528 0 0 1-2.52 2.523A2.528 2.528 0 0 1 0 15.165a2.527 2.527 0 0 1 2.522-2.52h2.52v2.523zM6.313 15.165a2.527 2.527 0 0 1 2.521-2.52 2.527 2.527 0 0 1 2.521 2.52v6.313A2.528 2.528 0 0 1 8.834 24a2.528 2.528 0 0 1-2.521-2.522v-6.313zM8.834 5.042a2.528 2.528 0 0 1-2.521-2.52A2.528 2.528 0 0 1 8.834 0a2.528 2.528 0 0 1 2.521 2.522v2.52H8.834zM8.834 6.313a2.528 2.528 0 0 1 2.521 2.521 2.528 2.528 0 0 1-2.521 2.521H2.522A2.528 2.528 0 0 1 0 8.834a2.528 2.528 0 0 1 2.522-2.521h6.312zM18.956 8.834a2.528 2.528 0 0 1 2.522-2.521A2.528 2.528 0 0 1 24 8.834a2.528 2.528 0 0 1-2.522 2.521h-2.522V8.834zM17.688 8.834a2.528 2.528 0 0 1-2.523 2.521 2.527 2.527 0 0 1-2.52-2.521V2.522A2.527 2.527 0 0 1 15.165 0a2.528 2.528 0 0 1 2.523 2.522v6.312zM15.165 18.956a2.528 2.528 0 0 1 2.523 2.522A2.528 2.528 0 0 1 15.165 24a2.527 2.527 0 0 1-2.52-2.522v-2.522h2.52zM15.165 17.688a2.527 2.527 0 0 1-2.521-2.523 2.526 2.526 0 0 1 2.521-2.52h6.313A2.527 2.527 0 0 1 24 15.165a2.528 2.528 0 0 1-2.522 2.523h-6.313z" />
+    </svg>
+  );
+}
+
+function VercelIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      className={cn("size-5", className)}
+      viewBox="0 0 24 24"
+      fill="currentColor"
+      aria-hidden
+    >
+      <title>Vercel</title>
+      <path d="M24 22.525H0l12-21.05 12 21.05z" />
+    </svg>
+  );
+}
+
+type AccountItem = { providerId: string; accountId: string };
 
 export default function SettingsPage() {
   const { data: session, isPending: sessionPending } = useSession();
-  const [accounts, setAccounts] = useState<{ providerId: string }[]>([]);
+  const [accounts, setAccounts] = useState<AccountItem[]>([]);
   const [accountsLoading, setAccountsLoading] = useState(true);
   const [linking, setLinking] = useState<string | null>(null);
+  const [unlinking, setUnlinking] = useState<string | null>(null);
   const [linkError, setLinkError] = useState<string | null>(null);
+  const [deleteLoading, setDeleteLoading] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
 
   const fetchAccounts = useCallback(() => {
     setAccountsLoading(true);
     fetch("/api/user/accounts", { credentials: "include" })
       .then((res) => (res.ok ? res.json() : { accounts: [] }))
-      .then((data: { accounts?: { providerId: string }[] }) =>
+      .then((data: { accounts?: AccountItem[] }) =>
         setAccounts(data?.accounts ?? []),
       )
       .catch(() => setAccounts([]))
@@ -35,20 +93,63 @@ export default function SettingsPage() {
     if (session?.user?.id) fetchAccounts();
   }, [session?.user?.id, fetchAccounts]);
 
-  const hasProvider = (providerId: string) =>
-    accounts.some((a) => a.providerId === providerId);
+  const getAccount = (providerId: string) =>
+    accounts.find((a) => a.providerId === providerId);
 
-  const handleLinkGitHub = async () => {
+  const handleLink = async (providerId: string) => {
     setLinkError(null);
-    setLinking("github");
+    setLinking(providerId);
     try {
       await authClient.linkSocial({
-        provider: "github",
+        provider: providerId as "github" | "slack" | "vercel",
         callbackURL: "/settings",
       });
     } catch (e) {
       setLinkError(e instanceof Error ? e.message : "Error al vincular");
+    } finally {
       setLinking(null);
+    }
+  };
+
+  const handleUnlink = async (providerId: string) => {
+    setLinkError(null);
+    setUnlinking(providerId);
+    try {
+      const { error } = await unlinkAccount({ providerId });
+      if (error) {
+        setLinkError(error.message ?? "Error al desvincular");
+        return;
+      }
+      fetchAccounts();
+    } catch (e) {
+      setLinkError(e instanceof Error ? e.message : "Error al desvincular");
+    } finally {
+      setUnlinking(null);
+    }
+  };
+
+  const handleDeleteAccount = async () => {
+    setDeleteError(null);
+    setDeleteLoading(true);
+    try {
+      const { error } = await deleteUser({
+        callbackURL: "/",
+      });
+      if (error) {
+        setDeleteError(
+          error.message ??
+            "No se pudo eliminar. Prueba a iniciar sesión de nuevo e inténtalo otra vez.",
+        );
+        setDeleteDialogOpen(false);
+        return;
+      }
+    } catch (e) {
+      setDeleteError(
+        e instanceof Error ? e.message : "Error al eliminar la cuenta",
+      );
+      setDeleteDialogOpen(false);
+    } finally {
+      setDeleteLoading(false);
     }
   };
 
@@ -122,13 +223,9 @@ export default function SettingsPage() {
         <div className="border-b border-border px-4 py-3">
           <h2 className="text-sm font-semibold">Cuentas vinculadas</h2>
           <p className="mt-0.5 text-xs text-muted-foreground">
-            Conecta GitHub para ver repos, PRs y métricas. Vincula otras cuentas
-            si lo necesitas.
+            Conecta GitHub, Slack o Vercel. Puedes vincular cuentas con otro
+            email y desvincular cuando quieras.
           </p>
-        </div>
-        <div className="mx-4 mt-3 rounded-md border border-amber-500/50 bg-amber-500/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-200">
-          El email de la cuenta que conectes (p. ej. GitHub) debe coincidir con
-          el de tu cuenta actual ({user.email ?? "tu email"}).
         </div>
         {accountsLoading ? (
           <div className="flex items-center justify-center gap-2 px-4 py-6 text-sm text-muted-foreground">
@@ -137,38 +234,68 @@ export default function SettingsPage() {
           </div>
         ) : (
           <ul className="divide-y divide-border">
-            {["github", "slack", "vercel"].map((providerId) => {
-              const connected = hasProvider(providerId);
-              const label = PROVIDER_LABELS[providerId] ?? providerId;
+            {PROVIDERS.map(({ id, label, icon: Icon }) => {
+              const connected = getAccount(id);
+              const isLinking = linking === id;
+              const isUnlinking = unlinking === id;
               return (
                 <li
-                  key={providerId}
-                  className="flex items-center justify-between gap-4 px-4 py-3"
+                  key={id}
+                  className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
                 >
-                  <span className="text-sm font-medium">{label}</span>
-                  {connected ? (
-                    <span className="flex items-center gap-1.5 text-xs text-emerald-600 dark:text-emerald-400">
-                      <Check className="size-4" />
-                      Conectado
+                  <div className="flex items-center gap-3">
+                    <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+                      <Icon className="size-5" />
                     </span>
-                  ) : providerId === "github" ? (
-                    <Button
-                      size="sm"
-                      variant="default"
-                      onClick={handleLinkGitHub}
-                      disabled={linking !== null}
-                    >
-                      {linking === "github" ? (
-                        <Loader2 className="size-4 animate-spin" />
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium">{label}</p>
+                      {connected ? (
+                        <p className="truncate text-xs text-muted-foreground">
+                          Conectado · ID: {connected.accountId}
+                        </p>
                       ) : (
-                        "Conectar GitHub"
+                        <p className="text-xs text-muted-foreground">
+                          No conectado
+                        </p>
                       )}
-                    </Button>
-                  ) : (
-                    <span className="text-xs text-muted-foreground">
-                      No disponible para vincular
-                    </span>
-                  )}
+                    </div>
+                  </div>
+                  <div className="shrink-0 sm:ml-auto">
+                    {connected ? (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => handleUnlink(id)}
+                        disabled={unlinking !== null}
+                        className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+                      >
+                        {isUnlinking ? (
+                          <Loader2 className="size-4 animate-spin" />
+                        ) : (
+                          <>
+                            <Unlink className="size-4" />
+                            Desvincular
+                          </>
+                        )}
+                      </Button>
+                    ) : (
+                      <Button
+                        size="sm"
+                        variant="default"
+                        onClick={() => handleLink(id)}
+                        disabled={linking !== null}
+                      >
+                        {isLinking ? (
+                          <Loader2 className="size-4 animate-spin" />
+                        ) : (
+                          <>
+                            <Link2 className="size-4" />
+                            Conectar
+                          </>
+                        )}
+                      </Button>
+                    )}
+                  </div>
                 </li>
               );
             })}
@@ -205,6 +332,71 @@ export default function SettingsPage() {
             </Link>
           </li>
         </ul>
+      </div>
+
+      {/* Eliminar cuenta */}
+      <div className="rounded-lg border border-destructive/30 bg-destructive/5">
+        <div className="border-b border-destructive/20 px-4 py-3">
+          <h2 className="text-sm font-semibold flex items-center gap-2 text-destructive">
+            <AlertTriangle className="size-4" />
+            Zona de peligro
+          </h2>
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            Eliminar tu cuenta borra todos tus datos de forma permanente. No se
+            puede deshacer.
+          </p>
+        </div>
+        <div className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
+          <p className="text-sm text-muted-foreground">
+            Si eliminas tu cuenta, se borrarán tu perfil, sesiones y cuentas
+            vinculadas.
+          </p>
+          <Dialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
+            <Button
+              variant="destructive"
+              onClick={() => setDeleteDialogOpen(true)}
+              disabled={deleteLoading}
+            >
+              <Trash2 className="size-4" />
+              Eliminar mi cuenta
+            </Button>
+            <DialogContent showCloseButton={!deleteLoading}>
+              <DialogHeader>
+                <DialogTitle>¿Eliminar tu cuenta?</DialogTitle>
+                <DialogDescription>
+                  Se borrarán todos tus datos de forma permanente (perfil,
+                  sesiones, cuentas vinculadas). Esta acción no se puede
+                  deshacer.
+                </DialogDescription>
+              </DialogHeader>
+              <DialogFooter>
+                <Button
+                  variant="outline"
+                  onClick={() => setDeleteDialogOpen(false)}
+                  disabled={deleteLoading}
+                >
+                  Cancelar
+                </Button>
+                <Button
+                  variant="destructive"
+                  onClick={() => void handleDeleteAccount()}
+                  disabled={deleteLoading}
+                >
+                  {deleteLoading ? (
+                    <Loader2 className="size-4 animate-spin" />
+                  ) : (
+                    "Eliminar"
+                  )}
+                </Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
+        </div>
+        {deleteError && (
+          <p className="border-t border-destructive/20 px-4 py-2 text-sm text-destructive">
+            {deleteError}
+          </p>
+        )}
       </div>
     </div>
   );
