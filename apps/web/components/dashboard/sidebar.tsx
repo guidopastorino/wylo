@@ -1,5 +1,6 @@
 "use client";
 
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   FileText,
   FolderGit2,
@@ -12,7 +13,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -21,7 +22,9 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { fetcher } from "@/lib/api";
 import { authClient, useSession } from "@/lib/auth-client";
+import { queryKeys } from "@/lib/query";
 import { cn } from "@/lib/utils";
 
 const navItems = [
@@ -47,27 +50,30 @@ export function Sidebar({
 }) {
   const pathname = usePathname();
   const router = useRouter();
+  const queryClient = useQueryClient();
   const { data: session } = useSession();
   const user = userProp ?? session?.user ?? null;
-  const [connectedRepos, setConnectedRepos] = useState<string[]>([]);
 
-  const fetchConnectedRepos = useCallback(() => {
-    fetch("/api/github/connected-repos", { credentials: "include" })
-      .then((res) => (res.ok ? res.json() : { connectedRepos: [] }))
-      .then((data: { connectedRepos?: string[] }) =>
-        setConnectedRepos(data?.connectedRepos ?? []),
-      )
-      .catch(() => {});
-  }, []);
+  const { data } = useQuery({
+    queryKey: queryKeys.github.connectedRepos,
+    queryFn: () =>
+      fetcher<{ connectedRepos?: string[] }>("/api/github/connected-repos"),
+    enabled: !!session?.user?.id,
+    select: (res) => res.connectedRepos ?? [],
+  });
+
+  const connectedRepos = data ?? [];
 
   useEffect(() => {
-    if (!session?.user?.id) return;
-    fetchConnectedRepos();
-    const onUpdate = () => fetchConnectedRepos();
+    const onUpdate = () => {
+      queryClient.invalidateQueries({
+        queryKey: queryKeys.github.connectedRepos,
+      });
+    };
     window.addEventListener("connected-repos-changed", onUpdate);
     return () =>
       window.removeEventListener("connected-repos-changed", onUpdate);
-  }, [session?.user?.id, fetchConnectedRepos]);
+  }, [queryClient]);
 
   const linkClass = (href: string) =>
     cn(

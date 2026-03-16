@@ -1,5 +1,6 @@
 "use client";
 
+import { useQuery } from "@tanstack/react-query";
 import {
   ArrowLeft,
   ChevronRight,
@@ -15,11 +16,13 @@ import {
 } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
-import { useParams } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
+import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { CodeBlock } from "@/components/ui/code-block";
 import { MarkdownContent } from "@/components/ui/markdown-content";
+import { fetcher } from "@/lib/api";
+import { queryKeys } from "@/lib/query";
 import { cn } from "@/lib/utils";
 
 type RepoInfo = {
@@ -82,7 +85,25 @@ type FileContent = {
   content: string | null;
 };
 
+type RepoDetailResponse = {
+  repo: RepoInfo;
+  commitsCount?: number;
+  pullsCount?: number;
+};
+
+type ContentsResponse = {
+  type: string;
+  items?: ContentItem[];
+  file?: FileContent;
+};
+
 type Tab = "overview" | "commits" | "pulls" | "code";
+
+const VALID_TABS: Tab[] = ["overview", "commits", "pulls", "code"];
+
+function isValidTab(t: string | null): t is Tab {
+  return t !== null && VALID_TABS.includes(t as Tab);
+}
 
 function formatTimeAgo(dateStr: string) {
   const diff = Date.now() - new Date(dateStr).getTime();
@@ -96,123 +117,104 @@ function formatTimeAgo(dateStr: string) {
 
 export default function RepoDetailPage() {
   const params = useParams();
+  const router = useRouter();
+  const searchParams = useSearchParams();
   const owner = params.owner as string;
   const repo = params.repo as string;
 
-  const [activeTab, setActiveTab] = useState<Tab>("overview");
-  const [repoInfo, setRepoInfo] = useState<RepoInfo | null>(null);
-  const [commitsCount, setCommitsCount] = useState(0);
-  const [pullsCount, setPullsCount] = useState(0);
-  const [commits, setCommits] = useState<Commit[]>([]);
-  const [pulls, setPulls] = useState<Pull[]>([]);
-  const [contents, setContents] = useState<ContentItem[]>([]);
+  const tabParam = searchParams.get("tab");
+  const activeTab: Tab = isValidTab(tabParam) ? tabParam : "overview";
   const [currentPath, setCurrentPath] = useState("");
-  const [fileContent, setFileContent] = useState<FileContent | null>(null);
-  const [readmeContent, setReadmeContent] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [tabLoading, setTabLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    setLoading(true);
-    fetch(`/api/github/repos/${owner}/${repo}`, { credentials: "include" })
-      .then((res) => {
-        if (!res.ok) throw new Error("Failed to load repo");
-        return res.json();
-      })
-      .then(
-        (data: {
-          repo: RepoInfo;
-          commitsCount?: number;
-          pullsCount?: number;
-        }) => {
-          setRepoInfo(data.repo);
-          setCommitsCount(data.commitsCount ?? 0);
-          setPullsCount(data.pullsCount ?? 0);
-        },
-      )
-      .catch((e) => setError(e instanceof Error ? e.message : "Error"))
-      .finally(() => setLoading(false));
-  }, [owner, repo]);
+  function setActiveTabTo(tab: Tab) {
+    const next = new URLSearchParams(searchParams.toString());
+    next.set("tab", tab);
+    router.replace(`/repositories/${owner}/${repo}?${next.toString()}`, {
+      scroll: false,
+    });
+  }
 
-  useEffect(() => {
-    if (activeTab === "commits" && commits.length === 0) {
-      setTabLoading(true);
-      fetch(`/api/github/repos/${owner}/${repo}/commits`, {
-        credentials: "include",
-      })
-        .then((res) => res.json())
-        .then((data: { commits: Commit[] }) => setCommits(data.commits ?? []))
-        .catch(() => {})
-        .finally(() => setTabLoading(false));
-    }
-  }, [activeTab, owner, repo, commits.length]);
+  const {
+    data: repoData,
+    isLoading: loading,
+    error: repoError,
+  } = useQuery({
+    queryKey: queryKeys.github.repos.detail(owner, repo),
+    queryFn: () =>
+      fetcher<RepoDetailResponse>(`/api/github/repos/${owner}/${repo}`),
+    enabled: !!owner && !!repo,
+  });
 
-  useEffect(() => {
-    if (activeTab === "pulls" && pulls.length === 0) {
-      setTabLoading(true);
-      fetch(`/api/github/repos/${owner}/${repo}/pulls`, {
-        credentials: "include",
-      })
-        .then((res) => res.json())
-        .then((data: { pulls: Pull[] }) => setPulls(data.pulls ?? []))
-        .catch(() => {})
-        .finally(() => setTabLoading(false));
-    }
-  }, [activeTab, owner, repo, pulls.length]);
+  const repoInfo = repoData?.repo ?? null;
+  const commitsCount = repoData?.commitsCount ?? 0;
+  const pullsCount = repoData?.pullsCount ?? 0;
 
-  useEffect(() => {
-    if (activeTab === "code") {
-      setTabLoading(true);
-      setFileContent(null);
-      setReadmeContent(null);
-      fetch(
-        `/api/github/repos/${owner}/${repo}/contents?path=${encodeURIComponent(currentPath)}`,
-        { credentials: "include" },
-      )
-        .then((res) => res.json())
-        .then(
-          async (data: {
-            type: string;
-            items?: ContentItem[];
-            file?: FileContent;
-          }) => {
-            if (data.type === "dir") {
-              setContents(data.items ?? []);
-              setFileContent(null);
+  const { data: commitsData, isLoading: commitsLoading } = useQuery({
+    queryKey: queryKeys.github.repos.commits(owner, repo),
+    queryFn: () =>
+      fetcher<{ commits: Commit[] }>(
+        `/api/github/repos/${owner}/${repo}/commits`,
+      ).then((d) => d.commits ?? []),
+    enabled: !!owner && !!repo && activeTab === "commits",
+  });
+  const commits = commitsData ?? [];
 
-              // Check for README file
-              const readmeFile = data.items?.find(
-                (item) =>
-                  item.type === "file" && /^readme\.md$/i.test(item.name),
-              );
-              if (readmeFile) {
-                const readmePath = currentPath
-                  ? `${currentPath}/${readmeFile.name}`
-                  : readmeFile.name;
-                try {
-                  const readmeRes = await fetch(
-                    `/api/github/repos/${owner}/${repo}/contents?path=${encodeURIComponent(readmePath)}`,
-                    { credentials: "include" },
-                  );
-                  const readmeData = await readmeRes.json();
-                  if (readmeData.type === "file" && readmeData.file?.content) {
-                    setReadmeContent(readmeData.file.content);
-                  }
-                } catch {
-                  // Ignore readme fetch errors
-                }
-              }
-            } else if (data.type === "file" && data.file) {
-              setFileContent(data.file);
-              setContents([]);
-            }
-          },
-        )
-        .catch(() => {})
-        .finally(() => setTabLoading(false));
-    }
-  }, [activeTab, owner, repo, currentPath]);
+  const { data: pullsData, isLoading: pullsLoading } = useQuery({
+    queryKey: queryKeys.github.repos.pulls(owner, repo),
+    queryFn: () =>
+      fetcher<{ pulls: Pull[] }>(
+        `/api/github/repos/${owner}/${repo}/pulls`,
+      ).then((d) => d.pulls ?? []),
+    enabled: !!owner && !!repo && activeTab === "pulls",
+  });
+  const pulls = pullsData ?? [];
+
+  const contentsUrl = `/api/github/repos/${owner}/${repo}/contents?path=${encodeURIComponent(currentPath)}`;
+  const { data: contentsData, isLoading: contentsLoading } = useQuery({
+    queryKey: queryKeys.github.repos.contents(owner, repo, currentPath),
+    queryFn: () => fetcher<ContentsResponse>(contentsUrl),
+    enabled: !!owner && !!repo && activeTab === "code",
+  });
+
+  const readmePath = useMemo(() => {
+    if (contentsData?.type !== "dir" || !contentsData?.items) return null;
+    const readmeFile = contentsData.items.find(
+      (item) => item.type === "file" && /^readme\.md$/i.test(item.name),
+    );
+    if (!readmeFile) return null;
+    return currentPath ? `${currentPath}/${readmeFile.name}` : readmeFile.name;
+  }, [contentsData, currentPath]);
+
+  const { data: readmeData } = useQuery({
+    queryKey: queryKeys.github.repos.contents(
+      owner,
+      repo,
+      readmePath ?? "__no_readme__",
+    ),
+    queryFn: () => {
+      const path = readmePath;
+      if (!path) return Promise.reject(new Error("No readme path"));
+      return fetcher<ContentsResponse>(
+        `/api/github/repos/${owner}/${repo}/contents?path=${encodeURIComponent(path)}`,
+      );
+    },
+    enabled: !!owner && !!repo && activeTab === "code" && !!readmePath,
+  });
+
+  const contents =
+    contentsData?.type === "dir" ? (contentsData.items ?? []) : [];
+  const fileContent =
+    contentsData?.type === "file" && contentsData?.file
+      ? contentsData.file
+      : null;
+  const readmeContent =
+    readmeData?.type === "file" ? (readmeData.file?.content ?? null) : null;
+
+  const tabLoading =
+    (activeTab === "commits" && commitsLoading) ||
+    (activeTab === "pulls" && pullsLoading) ||
+    (activeTab === "code" && contentsLoading);
+  const error = repoError ? ((repoError as Error)?.message ?? "Error") : null;
 
   const navigateToPath = (path: string) => {
     setCurrentPath(path);
@@ -313,7 +315,7 @@ export default function RepoDetailPage() {
           <button
             key={tab.id}
             type="button"
-            onClick={() => setActiveTab(tab.id)}
+            onClick={() => setActiveTabTo(tab.id)}
             className={cn(
               "flex shrink-0 items-center gap-2 border-b-2 px-4 py-2 text-sm font-medium transition-colors",
               activeTab === tab.id
@@ -433,7 +435,7 @@ export default function RepoDetailPage() {
                   commits.map((commit) => (
                     <li key={commit.sha} className="px-4 py-3">
                       <Link
-                        href={`/repositories/${owner}/${repo}/commits/${commit.sha}`}
+                        href={`/repositories/${owner}/${repo}/commits/${commit.sha}?fromTab=${activeTab}`}
                         className="block hover:opacity-80"
                       >
                         <div className="flex items-start gap-3">
@@ -490,7 +492,7 @@ export default function RepoDetailPage() {
                   pulls.map((pr) => (
                     <li key={pr.id} className="px-4 py-3">
                       <Link
-                        href={`/repositories/${owner}/${repo}/pulls/${pr.number}`}
+                        href={`/repositories/${owner}/${repo}/pulls/${pr.number}?fromTab=${activeTab}`}
                         className="block hover:opacity-80"
                       >
                         <div className="flex items-start gap-3">

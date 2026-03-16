@@ -1,5 +1,6 @@
 "use client";
 
+import { useQuery } from "@tanstack/react-query";
 import {
   CheckCircle2,
   GitPullRequest,
@@ -7,8 +8,9 @@ import {
   TrendingDown,
 } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { api } from "@/lib/axios";
+import { queryKeys } from "@/lib/query";
 
 type DashboardData = {
   repos: { id: number; fullName: string; name: string; private: boolean }[];
@@ -77,27 +79,25 @@ function Avatar({ initials, src }: { initials: string; src?: string | null }) {
   );
 }
 
+async function fetchDashboard(): Promise<DashboardData> {
+  const res = await api
+    .get<DashboardData>("/api/github/dashboard")
+    .catch((err) => {
+      if (err.response?.status === 403) throw new Error("GitHub not connected");
+      if (err.response?.status === 401) throw new Error("Unauthorized");
+      throw new Error("Failed to load dashboard");
+    });
+  return res.data;
+}
+
 export default function DashboardPage() {
-  const [data, setData] = useState<DashboardData | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const { data, isLoading, error } = useQuery({
+    queryKey: queryKeys.github.dashboard,
+    queryFn: fetchDashboard,
+    refetchOnWindowFocus: true,
+  });
 
-  useEffect(() => {
-    fetch("/api/github/dashboard", { credentials: "include" })
-      .then((res) => {
-        if (!res.ok) {
-          if (res.status === 403) throw new Error("GitHub not connected");
-          if (res.status === 401) throw new Error("Unauthorized");
-          throw new Error("Failed to load dashboard");
-        }
-        return res.json();
-      })
-      .then(setData)
-      .catch((e) => setError(e instanceof Error ? e.message : "Error"))
-      .finally(() => setLoading(false));
-  }, []);
-
-  if (loading) {
+  if (isLoading) {
     return (
       <div className="flex min-h-[40vh] items-center justify-center">
         <Loader2 className="size-8 animate-spin text-muted-foreground" />
@@ -106,10 +106,11 @@ export default function DashboardPage() {
   }
 
   if (error) {
-    const isGitHubNotConnected = error === "GitHub not connected";
+    const message = error instanceof Error ? error.message : "Error";
+    const isGitHubNotConnected = message === "GitHub not connected";
     return (
       <div className="rounded-lg border border-border bg-card p-6">
-        <p className="font-medium text-foreground">{error}</p>
+        <p className="font-medium text-foreground">{message}</p>
         <p className="mt-1 text-sm text-muted-foreground">
           {isGitHubNotConnected
             ? "Vincula tu cuenta de GitHub para ver repos, PRs y métricas."

@@ -1,5 +1,6 @@
 "use client";
 
+import { useQuery } from "@tanstack/react-query";
 import {
   ArrowLeft,
   ChevronDown,
@@ -15,11 +16,13 @@ import {
 } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
-import { useParams } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useParams, useSearchParams } from "next/navigation";
+import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { FileDiffCard } from "@/components/ui/diff-viewer";
 import { MarkdownContent } from "@/components/ui/markdown-content";
+import { fetcher } from "@/lib/api";
+import { queryKeys } from "@/lib/query";
 import { cn } from "@/lib/utils";
 
 type PullDetail = {
@@ -87,85 +90,88 @@ function formatTimeAgo(dateStr: string) {
   return `hace ${days}d`;
 }
 
+type PullDetailResponse = {
+  pull: PullDetail;
+  files: FileChange[];
+};
+
+type CommitDetailResponse = {
+  commit: CommitDetail;
+  files: FileChange[];
+};
+
 export default function PullDetailPage() {
   const params = useParams();
+  const searchParams = useSearchParams();
   const owner = params.owner as string;
   const repo = params.repo as string;
   const pullNumber = params.pull_number as string;
 
-  const [pull, setPull] = useState<PullDetail | null>(null);
-  const [files, setFiles] = useState<FileChange[]>([]);
-  const [commits, setCommits] = useState<PrCommit[]>([]);
-  const [commitsLoading, setCommitsLoading] = useState(false);
+  const fromTab = searchParams.get("fromTab");
+  const tab =
+    fromTab && ["overview", "commits", "pulls", "code"].includes(fromTab)
+      ? fromTab
+      : "overview";
+  const backHref = `/repositories/${owner}/${repo}?tab=${tab}`;
+
   const [selectedCommitSha, setSelectedCommitSha] = useState<string | null>(
     null,
   );
-  const [commitDetail, setCommitDetail] = useState<{
-    commit: CommitDetail;
-    files: FileChange[];
-  } | null>(null);
-  const [commitDetailLoading, setCommitDetailLoading] = useState(false);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    setLoading(true);
-    fetch(`/api/github/repos/${owner}/${repo}/pulls/${pullNumber}`, {
-      credentials: "include",
-    })
-      .then((res) => {
-        if (!res.ok) throw new Error("Failed to load PR");
-        return res.json();
-      })
-      .then((data: { pull: PullDetail; files: FileChange[] }) => {
-        setPull(data.pull);
-        setFiles(data.files);
-      })
-      .catch((e) => setError(e instanceof Error ? e.message : "Error"))
-      .finally(() => setLoading(false));
-  }, [owner, repo, pullNumber]);
+  const {
+    data: pullData,
+    isLoading: loading,
+    error: pullError,
+  } = useQuery({
+    queryKey: queryKeys.github.repos.pullDetail(owner, repo, pullNumber),
+    queryFn: () =>
+      fetcher<PullDetailResponse>(
+        `/api/github/repos/${owner}/${repo}/pulls/${pullNumber}`,
+      ),
+    enabled: !!owner && !!repo && !!pullNumber,
+  });
 
-  useEffect(() => {
-    if (!owner || !repo || !pullNumber) return;
-    setCommitsLoading(true);
-    fetch(`/api/github/repos/${owner}/${repo}/pulls/${pullNumber}/commits`, {
-      credentials: "include",
-    })
-      .then((res) => (res.ok ? res.json() : { commits: [] }))
-      .then((data: { commits?: PrCommit[] }) => setCommits(data?.commits ?? []))
-      .catch(() => setCommits([]))
-      .finally(() => setCommitsLoading(false));
-  }, [owner, repo, pullNumber]);
+  const pull = pullData?.pull ?? null;
+  const files = pullData?.files ?? [];
 
-  const fetchCommitDetail = useCallback(
-    (sha: string) => {
-      if (selectedCommitSha === sha && commitDetail?.commit.sha === sha) {
-        setSelectedCommitSha(null);
-        setCommitDetail(null);
-        return;
-      }
-      setSelectedCommitSha(sha);
-      setCommitDetailLoading(true);
-      setCommitDetail(null);
-      fetch(`/api/github/repos/${owner}/${repo}/commits/${sha}`, {
-        credentials: "include",
-      })
-        .then((res) => (res.ok ? res.json() : null))
-        .then(
-          (
-            data: {
-              commit: CommitDetail;
-              files: FileChange[];
-            } | null,
-          ) => {
-            if (data && data.commit.sha === sha) setCommitDetail(data);
-          },
-        )
-        .catch(() => setCommitDetail(null))
-        .finally(() => setCommitDetailLoading(false));
+  const { data: commitsData, isLoading: commitsLoading } = useQuery({
+    queryKey: queryKeys.github.repos.pullCommits(owner, repo, pullNumber),
+    queryFn: () =>
+      fetcher<{ commits?: PrCommit[] }>(
+        `/api/github/repos/${owner}/${repo}/pulls/${pullNumber}/commits`,
+      ).then((d) => d.commits ?? []),
+    enabled: !!owner && !!repo && !!pullNumber,
+  });
+  const commits = commitsData ?? [];
+
+  const { data: commitDetailData, isLoading: commitDetailLoading } = useQuery({
+    queryKey: selectedCommitSha
+      ? queryKeys.github.repos.commitDetail(owner, repo, selectedCommitSha)
+      : ["skip"],
+    queryFn: () => {
+      const sha = selectedCommitSha;
+      if (!sha) return Promise.reject(new Error("No commit selected"));
+      return fetcher<CommitDetailResponse>(
+        `/api/github/repos/${owner}/${repo}/commits/${sha}`,
+      );
     },
-    [owner, repo, selectedCommitSha, commitDetail?.commit.sha],
-  );
+    enabled: !!owner && !!repo && !!selectedCommitSha,
+  });
+
+  const commitDetail =
+    commitDetailData?.commit.sha === selectedCommitSha
+      ? commitDetailData
+      : null;
+
+  const error = pullError ? ((pullError as Error)?.message ?? "Error") : null;
+
+  function toggleCommitDetail(sha: string) {
+    if (selectedCommitSha === sha && commitDetail?.commit.sha === sha) {
+      setSelectedCommitSha(null);
+      return;
+    }
+    setSelectedCommitSha(sha);
+  }
 
   if (loading) {
     return (
@@ -200,7 +206,7 @@ export default function PullDetailPage() {
     <div className="space-y-6">
       {/* Back link */}
       <Link
-        href={`/repositories/${owner}/${repo}`}
+        href={backHref}
         className="inline-flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground"
       >
         <ArrowLeft className="size-4" />
@@ -336,7 +342,7 @@ export default function PullDetailPage() {
                   <li key={c.sha}>
                     <button
                       type="button"
-                      onClick={() => fetchCommitDetail(c.sha)}
+                      onClick={() => toggleCommitDetail(c.sha)}
                       className={cn(
                         "flex w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-muted/50",
                         isSelected && "bg-muted/70",

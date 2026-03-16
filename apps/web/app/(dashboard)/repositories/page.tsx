@@ -1,5 +1,6 @@
 "use client";
 
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Check,
   GitBranch,
@@ -10,9 +11,12 @@ import {
   Unlock,
 } from "lucide-react";
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { fetcher } from "@/lib/api";
+import { api } from "@/lib/axios";
+import { queryKeys } from "@/lib/query";
 import { cn } from "@/lib/utils";
 
 type Repo = {
@@ -27,46 +31,64 @@ type Repo = {
 type VisibilityFilter = "all" | "public" | "private";
 
 export default function RepositoriesPage() {
-  const [repos, setRepos] = useState<Repo[]>([]);
-  const [connectedRepos, setConnectedRepos] = useState<string[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [toggling, setToggling] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const queryClient = useQueryClient();
   const [searchQuery, setSearchQuery] = useState("");
   const [visibilityFilter, setVisibilityFilter] =
     useState<VisibilityFilter>("all");
 
-  const fetchRepos = useCallback(
-    () =>
-      fetch("/api/github/repos", { credentials: "include" })
-        .then((res) => {
-          if (!res.ok) throw new Error("Failed to load repos");
-          return res.json();
-        })
-        .then((data: { repos: Repo[] }) => setRepos(data.repos))
-        .catch((e) => setError(e instanceof Error ? e.message : "Error")),
-    [],
-  );
+  const {
+    data: repos = [],
+    isLoading: reposLoading,
+    error: reposError,
+  } = useQuery({
+    queryKey: queryKeys.github.repos.all,
+    queryFn: () =>
+      fetcher<{ repos: Repo[] }>("/api/github/repos").then((d) => d.repos),
+  });
 
-  const fetchConnected = useCallback(
-    () =>
-      fetch("/api/github/connected-repos", { credentials: "include" })
-        .then((res) => {
-          if (!res.ok) return;
-          return res.json();
-        })
-        .then((data: { connectedRepos?: string[] }) =>
-          setConnectedRepos(data?.connectedRepos ?? []),
-        )
-        .catch(() => {}),
-    [],
-  );
+  const { data: connectedReposRaw } = useQuery({
+    queryKey: queryKeys.github.connectedRepos,
+    queryFn: () =>
+      fetcher<{ connectedRepos?: string[] }>("/api/github/connected-repos"),
+    select: (res) => res.connectedRepos ?? [],
+  });
+  const connectedRepos = Array.isArray(connectedReposRaw)
+    ? connectedReposRaw
+    : [];
 
-  useEffect(() => {
-    Promise.all([fetchRepos(), fetchConnected()]).finally(() =>
-      setLoading(false),
-    );
-  }, [fetchRepos, fetchConnected]);
+  const toggleMutation = useMutation({
+    mutationFn: async ({
+      repoFullName,
+      isConnected,
+    }: {
+      repoFullName: string;
+      isConnected: boolean;
+    }) => {
+      if (isConnected) {
+        await api.delete(
+          `/api/github/connected-repos?repoFullName=${encodeURIComponent(repoFullName)}`,
+        );
+      } else {
+        await api.post("/api/github/connected-repos", { repoFullName });
+      }
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({
+        queryKey: queryKeys.github.connectedRepos,
+      });
+      window.dispatchEvent(new Event("connected-repos-changed"));
+    },
+  });
+
+  const loading = reposLoading;
+  const error = reposError
+    ? reposError instanceof Error
+      ? reposError.message
+      : "Error"
+    : null;
+  const toggling = toggleMutation.isPending
+    ? (toggleMutation.variables?.repoFullName ?? null)
+    : null;
 
   const filteredRepos = useMemo(() => {
     let list = repos;
@@ -83,34 +105,9 @@ export default function RepositoriesPage() {
     return list;
   }, [repos, searchQuery, visibilityFilter]);
 
-  const toggleConnected = async (repoFullName: string) => {
+  const toggleConnected = (repoFullName: string) => {
     const isConnected = connectedRepos.includes(repoFullName);
-    setToggling(repoFullName);
-    try {
-      if (isConnected) {
-        await fetch(
-          `/api/github/connected-repos?repoFullName=${encodeURIComponent(repoFullName)}`,
-          {
-            method: "DELETE",
-            credentials: "include",
-          },
-        );
-        setConnectedRepos((prev) => prev.filter((r) => r !== repoFullName));
-      } else {
-        await fetch("/api/github/connected-repos", {
-          method: "POST",
-          credentials: "include",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ repoFullName }),
-        });
-        setConnectedRepos((prev) => [...prev, repoFullName]);
-      }
-      window.dispatchEvent(new Event("connected-repos-changed"));
-    } catch {
-      setError("Failed to update");
-    } finally {
-      setToggling(null);
-    }
+    toggleMutation.mutate({ repoFullName, isConnected });
   };
 
   if (loading) {
@@ -131,6 +128,11 @@ export default function RepositoriesPage() {
 
   return (
     <div className="space-y-6">
+      {toggleMutation.isError && (
+        <div className="rounded-lg border border-destructive/50 bg-destructive/10 px-4 py-2 text-sm text-destructive">
+          No se pudo actualizar. Intentá de nuevo.
+        </div>
+      )}
       <div>
         <h1 className="text-2xl font-semibold tracking-tight">Repositories</h1>
         <p className="mt-1 text-sm text-muted-foreground">
@@ -250,11 +252,12 @@ export default function RepositoriesPage() {
                     variant={isConnected ? "secondary" : "default"}
                     onClick={() => toggleConnected(repo.fullName)}
                     disabled={busy}
-                    className="w-full shrink-0 sm:w-auto"
+                    className={cn(
+                      "w-full shrink-0 sm:w-auto",
+                      busy && "opacity-50",
+                    )}
                   >
-                    {busy ? (
-                      <Loader2 className="size-4 animate-spin" />
-                    ) : isConnected ? (
+                    {isConnected ? (
                       <>
                         <Check className="size-4" />
                         Conectado

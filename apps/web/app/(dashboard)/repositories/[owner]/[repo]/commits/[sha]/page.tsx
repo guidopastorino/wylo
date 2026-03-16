@@ -1,5 +1,6 @@
 "use client";
 
+import { useQuery } from "@tanstack/react-query";
 import {
   ArrowLeft,
   ExternalLink,
@@ -10,11 +11,12 @@ import {
 } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
-import { useParams } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useParams, useSearchParams } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { FileDiffCard } from "@/components/ui/diff-viewer";
 import { MarkdownContent } from "@/components/ui/markdown-content";
+import { fetcher } from "@/lib/api";
+import { queryKeys } from "@/lib/query";
 
 type CommitDetail = {
   sha: string;
@@ -42,6 +44,11 @@ type FileChange = {
   rawUrl: string;
 };
 
+type CommitDetailResponse = {
+  commit: CommitDetail;
+  files: FileChange[];
+};
+
 function formatTimeAgo(dateStr: string) {
   const diff = Date.now() - new Date(dateStr).getTime();
   const mins = Math.floor(diff / 60000);
@@ -52,33 +59,39 @@ function formatTimeAgo(dateStr: string) {
   return `hace ${days}d`;
 }
 
+const VALID_FROM_TABS = ["overview", "commits", "pulls", "code"] as const;
+
 export default function CommitDetailPage() {
   const params = useParams();
+  const searchParams = useSearchParams();
   const owner = params.owner as string;
   const repo = params.repo as string;
   const sha = params.sha as string;
 
-  const [commit, setCommit] = useState<CommitDetail | null>(null);
-  const [files, setFiles] = useState<FileChange[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const fromTab = searchParams.get("fromTab");
+  const tab =
+    fromTab &&
+    VALID_FROM_TABS.includes(fromTab as (typeof VALID_FROM_TABS)[number])
+      ? fromTab
+      : "overview";
+  const backHref = `/repositories/${owner}/${repo}?tab=${tab}`;
 
-  useEffect(() => {
-    setLoading(true);
-    fetch(`/api/github/repos/${owner}/${repo}/commits/${sha}`, {
-      credentials: "include",
-    })
-      .then((res) => {
-        if (!res.ok) throw new Error("Failed to load commit");
-        return res.json();
-      })
-      .then((data: { commit: CommitDetail; files: FileChange[] }) => {
-        setCommit(data.commit);
-        setFiles(data.files);
-      })
-      .catch((e) => setError(e instanceof Error ? e.message : "Error"))
-      .finally(() => setLoading(false));
-  }, [owner, repo, sha]);
+  const {
+    data,
+    isLoading: loading,
+    error: queryError,
+  } = useQuery({
+    queryKey: queryKeys.github.repos.commitDetail(owner, repo, sha),
+    queryFn: () =>
+      fetcher<CommitDetailResponse>(
+        `/api/github/repos/${owner}/${repo}/commits/${sha}`,
+      ),
+    enabled: !!owner && !!repo && !!sha,
+  });
+
+  const commit = data?.commit ?? null;
+  const files = data?.files ?? [];
+  const error = queryError ? ((queryError as Error)?.message ?? "Error") : null;
 
   if (loading) {
     return (
@@ -92,7 +105,7 @@ export default function CommitDetailPage() {
     return (
       <div className="space-y-4">
         <Link
-          href={`/repositories/${owner}/${repo}`}
+          href={backHref}
           className="inline-flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground"
         >
           <ArrowLeft className="size-4" />
@@ -113,7 +126,7 @@ export default function CommitDetailPage() {
     <div className="space-y-6">
       {/* Back link */}
       <Link
-        href={`/repositories/${owner}/${repo}`}
+        href={backHref}
         className="inline-flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground"
       >
         <ArrowLeft className="size-4" />

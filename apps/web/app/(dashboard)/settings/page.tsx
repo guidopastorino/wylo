@@ -1,5 +1,6 @@
 "use client";
 
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
   FolderGit2,
@@ -13,7 +14,7 @@ import {
 } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -23,12 +24,14 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { fetcher } from "@/lib/api";
 import {
   authClient,
   deleteUser,
   unlinkAccount,
   useSession,
 } from "@/lib/auth-client";
+import { queryKeys } from "@/lib/query";
 import { cn } from "@/lib/utils";
 
 const PROVIDERS = [
@@ -68,9 +71,8 @@ function VercelIcon({ className }: { className?: string }) {
 type AccountItem = { providerId: string; accountId: string };
 
 export default function SettingsPage() {
+  const queryClient = useQueryClient();
   const { data: session, isPending: sessionPending } = useSession();
-  const [accounts, setAccounts] = useState<AccountItem[]>([]);
-  const [accountsLoading, setAccountsLoading] = useState(true);
   const [linking, setLinking] = useState<string | null>(null);
   const [unlinking, setUnlinking] = useState<string | null>(null);
   const [linkError, setLinkError] = useState<string | null>(null);
@@ -78,20 +80,16 @@ export default function SettingsPage() {
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
 
-  const fetchAccounts = useCallback(() => {
-    setAccountsLoading(true);
-    fetch("/api/user/accounts", { credentials: "include" })
-      .then((res) => (res.ok ? res.json() : { accounts: [] }))
-      .then((data: { accounts?: AccountItem[] }) =>
-        setAccounts(data?.accounts ?? []),
-      )
-      .catch(() => setAccounts([]))
-      .finally(() => setAccountsLoading(false));
-  }, []);
-
-  useEffect(() => {
-    if (session?.user?.id) fetchAccounts();
-  }, [session?.user?.id, fetchAccounts]);
+  const { data: accounts = [], isLoading: accountsLoading } = useQuery({
+    queryKey: queryKeys.user.accounts,
+    queryFn: () =>
+      fetcher<{ accounts?: AccountItem[] }>("/api/user/accounts").then(
+        (d) => d.accounts ?? [],
+      ),
+    enabled: !!session?.user?.id,
+    staleTime: 0,
+    refetchOnWindowFocus: true,
+  });
 
   const getAccount = (providerId: string) =>
     accounts.find((a) => a.providerId === providerId);
@@ -100,6 +98,7 @@ export default function SettingsPage() {
     setLinkError(null);
     setLinking(providerId);
     try {
+      queryClient.invalidateQueries({ queryKey: queryKeys.user.accounts });
       await authClient.linkSocial({
         provider: providerId as "github" | "slack" | "vercel",
         callbackURL: "/settings",
@@ -120,7 +119,7 @@ export default function SettingsPage() {
         setLinkError(error.message ?? "Error al desvincular");
         return;
       }
-      fetchAccounts();
+      queryClient.invalidateQueries({ queryKey: queryKeys.user.accounts });
     } catch (e) {
       setLinkError(e instanceof Error ? e.message : "Error al desvincular");
     } finally {
