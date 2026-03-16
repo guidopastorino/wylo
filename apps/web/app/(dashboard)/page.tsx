@@ -62,6 +62,12 @@ function formatTimeAgo(iso: string) {
   return d.toLocaleDateString();
 }
 
+function prDetailHref(repoFullName: string, number: number): string {
+  const [owner, ...repoParts] = repoFullName.split("/");
+  const repo = repoParts.join("/") || "";
+  return `/repositories/${owner}/${repo}/pulls/${number}`;
+}
+
 function Avatar({ initials, src }: { initials: string; src?: string | null }) {
   if (src) {
     return (
@@ -224,14 +230,12 @@ export default function DashboardPage() {
                       <p className="text-sm">
                         <span className="font-medium">{item.user}</span>{" "}
                         <span className="text-muted-foreground">PR</span>{" "}
-                        <a
-                          href={item.htmlUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
+                        <Link
+                          href={prDetailHref(item.repoFullName, item.number)}
                           className="font-medium text-primary hover:underline"
                         >
                           #{item.number}
-                        </a>{" "}
+                        </Link>{" "}
                         <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">
                           {item.repoFullName}
                         </span>
@@ -284,10 +288,8 @@ export default function DashboardPage() {
             ) : (
               reviewsPending.slice(0, 5).map((pr) => (
                 <li key={pr.id} className="px-4 py-3">
-                  <a
-                    href={pr.htmlUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
+                  <Link
+                    href={prDetailHref(pr.repoFullName, pr.number)}
                     className="block hover:opacity-80"
                   >
                     <p className="text-sm font-medium">{pr.title}</p>
@@ -297,7 +299,7 @@ export default function DashboardPage() {
                     <p className="mt-1 text-xs text-muted-foreground/80">
                       {pr.user?.login ?? "—"} · {formatTimeAgo(pr.updatedAt)}
                     </p>
-                  </a>
+                  </Link>
                 </li>
               ))
             )}
