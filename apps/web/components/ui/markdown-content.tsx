@@ -122,9 +122,11 @@ export function MarkdownContent({ content, className }: MarkdownContentProps) {
             );
           },
           img({ src, alt }) {
+            const imgSrc =
+              typeof src === "string" ? src : undefined;
             return (
               <img
-                src={src}
+                src={imgSrc}
                 alt={alt ?? ""}
                 className="max-w-full rounded-lg"
                 loading="lazy"
